@@ -1,23 +1,15 @@
-// T0.1.2 · The class's time, instructor, spots left and price.
-import { money } from "../../data/policy";
+import type { ClassInfo } from "./ClassInfo";
 
 interface ClassDetailsProps {
-  time: string;
-  instructor: string;
+  info: ClassInfo;
   spotsLeft: number;
-  price: number;
 }
 
-export function ClassDetails({ time, instructor, spotsLeft, price }: ClassDetailsProps) {
-  const spots = spotsLeft === 1 ? "1 spot left" : `${spotsLeft} spots left`;
+export function ClassDetails({ info, spotsLeft }: ClassDetailsProps) {
   return (
-    <div className="details">
-      <p className="muted">
-        {time} · with {instructor}
-      </p>
-      <p className="strong">
-        {spotsLeft > 0 ? spots : "Full"} · {money(price)}
-      </p>
+    <div>
+      <p className="class-time">{info.time} · with {info.instructor}</p>
+      <p className="class-spots">{spotsLeft} spots left · ${info.price}</p>
     </div>
   );
 }
