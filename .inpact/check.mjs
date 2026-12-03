@@ -27,8 +27,9 @@ const folders = [...new Set(Object.keys(files).flatMap((f) => f.split("/").slice
 const page = /^https?:/.test(site) ? `${site}/tasks/${product}/flow-${task}.html` : "file://" + path.resolve(site, `flow-${task}.html`);
 const browser = await chromium.launch();
 const pg = await browser.newPage();
-const ws = JSON.stringify({ files, folders, open: [], cur: null, done: {} });
-await pg.addInitScript(([k, v]) => localStorage.setItem(k, v), ["inpact-ws-" + task, ws]);
+// The task page opens drafts by owner: signed out, that's "guest" (inpact-ws-guest-<task>). Older pages read inpact-ws-<task>.
+const ws = JSON.stringify({ files, folders, open: [], cur: null, done: {}, owner: "guest" });
+await pg.addInitScript(([t, v]) => { localStorage.setItem("inpact-ws-guest-" + t, v); localStorage.setItem("inpact-ws-" + t, v); }, [task, ws]);
 const resp = await pg.goto(page);
 if (resp && resp.status() >= 400) { console.log(`::error::Couldn't open the task page ${page} (${resp.status()}).`); process.exit(1); }
 await pg.waitForFunction("window.TSC && TSC.ready && typeof Babel !== 'undefined'", null, { timeout: 90000 });
