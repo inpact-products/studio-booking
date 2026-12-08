@@ -96,7 +96,13 @@ jobs:
       - name: Merge into main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr merge ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --merge --delete-branch
+        # GitHub can take a few seconds to record the passed check before main's protection allows the merge.
+        run: |
+          for i in 1 2 3 4 5 6; do
+            gh pr merge ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --merge --delete-branch && exit 0
+            echo "Not mergeable yet (attempt $i of 6). Waiting 15 seconds."; sleep 15
+          done
+          exit 1
 
   publish:
     needs: merge
