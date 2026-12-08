@@ -86,3 +86,29 @@ label {
   border: 0;
   border-radius: 12px;
 }
+
+.btn {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  border: 0;
+  margin: 0 10px 10px 0;
+}
+
+.btn-primary {
+  background: #0F6E64;
+  color: #FFFFFF;
+}
+
+.btn-secondary {
+  background: #FFFFFF;
+  color: #1C1B19;
+  border: 1px solid #C9C6BE;
+}
+
+.btn-danger {
+  background: #B3261E;
+  color: #FFFFFF;
+}
