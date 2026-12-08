@@ -1,0 +1,133 @@
+# INPACT CI/CD for this product. The INPACT platform owns this file.
+#   Pull request to main (a product task):  check  ->  merge (when green)  ->  publish (when AWS is set up)
+#   Push to learners/** (onboarding practice): check only, never merged. Practice branches start from the
+#   practice-starter tag, which carries this kit, so they have .inpact/ too.
+# Task checks read the task pages from the INPACT platform repo (INPACT_PAGES_REPO, default inpact-products/inpact-platform).
+#   If that repo is private, add a repository secret INPACT_PAGES_TOKEN that can read it.
+#   Or set the variable INPACT_SITE to a deployed INPACT site to read the pages from there instead.
+# Optional variables AWS_ROLE_ARN, INPACT_BUCKET, INPACT_DISTRIBUTION publish the built product.
+name: INPACT
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ["learners/**"]
+
+# Least privilege by default. Each job asks for what it needs: only "merge" can write.
+permissions:
+  contents: read
+
+concurrency:
+  group: inpact-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TOOLS: vite@5.4.11 @vitejs/plugin-react@4.3.4 typescript@5.6.3 @types/react@18.3.12 @types/react-dom@18.3.1 playwright@1.49.1
+
+jobs:
+  # Branch protection on main requires this job ("check") to pass before anything merges.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      task: ${{ steps.task.outputs.id }}
+    steps:
+      # For a pull request this is the merge of the contributor's branch into the latest main: what main would become.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: The pull request keeps everyone else's work
+        if: github.event_name == 'pull_request'
+        run: |
+          gone=$(git diff --name-only --diff-filter=D HEAD^1 HEAD -- index.html package.json src | head -20)
+          if [ -n "$gone" ]; then
+            echo "::error::This pull request deletes files from main. A product task starts from the latest main and keeps the rest of the product. Deleted:"
+            echo "$gone"
+            exit 1
+          fi
+          echo "No product files deleted."
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Which task is this?
+        id: task
+        run: |
+          if [ -n "${{ github.head_ref }}" ]; then id=$(echo "${{ github.head_ref }}" | sed -nE 's#^tasks/(T[0-9.]+[a-z]?)-.*#\1#p'); fi
+          [ -z "$id" ] && id=$(git log -1 --format=%B ${{ github.event.pull_request.head.sha || github.sha }} | sed -nE 's/^INPACT-Task: *(T[0-9.]+[a-z]?).*/\1/p' | head -1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"; echo "Task: ${id:-none}"
+      - name: Install
+        run: npm install --no-save --no-audit --no-fund $TOOLS
+      - name: Type check
+        run: npx tsc -p .inpact/tsconfig.json
+      - name: Build
+        run: npx vite build --config .inpact/vite.config.mjs
+      - name: Get the task pages
+        if: steps.task.outputs.id != '' && vars.INPACT_SITE == ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.INPACT_PAGES_REPO || 'inpact-products/inpact-platform' }}
+          token: ${{ secrets.INPACT_PAGES_TOKEN || github.token }}
+          path: .inpact-pages
+          sparse-checkout: |
+            inpact-task-factory/dist/${{ github.event.repository.name }}/vendor
+            inpact-task-factory/dist/${{ github.event.repository.name }}/flow-${{ steps.task.outputs.id }}.html
+          sparse-checkout-cone-mode: false
+      - name: Task checks
+        if: steps.task.outputs.id != ''
+        env:
+          INPACT_SITE: ${{ vars.INPACT_SITE || format('.inpact-pages/inpact-task-factory/dist/{0}', github.event.repository.name) }}
+          INPACT_PRODUCT: ${{ github.event.repository.name }}
+        run: |
+          npx playwright install --with-deps chromium
+          node .inpact/check.mjs "${{ steps.task.outputs.id }}"
+
+  # Merges with the repository's own workflow token. It needs exactly these two write permissions.
+  merge:
+    needs: check
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge into main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # GitHub can take a few seconds to record the passed check before main's protection allows the merge.
+        run: |
+          for i in 1 2 3 4 5 6; do
+            gh pr merge ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --merge --delete-branch && exit 0
+            echo "Not mergeable yet (attempt $i of 6). Waiting 15 seconds."; sleep 15
+          done
+          exit 1
+
+  publish:
+    needs: merge
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save --no-audit --no-fund $TOOLS
+      - name: Build for the INPACT site
+        env:
+          INPACT_BASE: /live/${{ github.event.repository.name }}/
+        run: npx vite build --config .inpact/vite.config.mjs
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Upload and refresh
+        run: |
+          aws s3 sync dist "s3://${{ vars.INPACT_BUCKET }}/live/${{ github.event.repository.name }}/" --delete --only-show-errors
+          aws cloudfront create-invalidation --distribution-id "${{ vars.INPACT_DISTRIBUTION }}" --paths "/live/${{ github.event.repository.name }}/*" > /dev/null
